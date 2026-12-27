@@ -394,32 +394,35 @@ export function ChatBot() {
   return (
     <>
       <div className="fixed bottom-6 right-6 z-50">
-        <AnimatePresence>
-          {!isOpen && (
-            <motion.div initial={{ scale: 0 }} animate={{ scale: 1 }} exit={{ scale: 0 }}>
-              <Button
-                onClick={() => setIsOpen(true)}
-                className="w-16 h-16 rounded-full bg-accent text-accent-foreground hover:bg-accent/90 shadow-lg glow-accent group flex items-center justify-center"
-              >
-                <Icons.Bot className="h-8 w-8 group-hover:scale-110 transition-transform" />
-              </Button>
-            </motion.div>
+        <Button
+          onClick={() => setIsOpen(prev => !prev)}
+          aria-label={isOpen ? 'Close chat' : 'Open chat'}
+          className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-accent text-accent-foreground hover:bg-accent/90 shadow-lg glow-accent group flex items-center justify-center transition-transform active:scale-95"
+        >
+          {isOpen ? (
+            <Icons.X className="h-7 w-7 transition-transform group-hover:scale-110" />
+          ) : (
+            <Icons.Bot className="h-8 w-8 transition-transform group-hover:scale-110" />
           )}
-        </AnimatePresence>
+        </Button>
       </div>
 
       <AnimatePresence>
         {isOpen && (
           <motion.div
-            initial={{ opacity: 0, y: 20, scale: 0.95 }}
+            initial={{ opacity: 0, y: 16, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 20, scale: 0.95 }}
-            transition={{ duration: 0.3, ease: 'easeInOut' }}
-            className={`fixed bottom-24 right-4 sm:right-6 z-50 w-[calc(100vw-2rem)] transition-all duration-300 ease-in-out ${
-              isExpanded ? 'max-w-lg' : 'max-w-sm'
+            exit={{ opacity: 0, y: 16, scale: 0.96 }}
+            transition={{ duration: 0.2, ease: 'easeOut' }}
+            className={`fixed bottom-24 right-4 sm:right-6 z-50 w-[calc(100vw-2rem)] ${
+              isExpanded ? 'sm:w-[540px]' : 'sm:w-[380px]'
             }`}
           >
-            <Card className="h-[70vh] max-h-[600px] flex flex-col bg-card/80 backdrop-blur-xl border border-border shadow-2xl rounded-2xl">
+            <Card
+              className={`flex flex-col bg-card/90 backdrop-blur-xl border border-border shadow-2xl rounded-2xl transition-[height] duration-200 ${
+                isExpanded ? 'h-[80vh] max-h-[720px]' : 'h-[65vh] max-h-[540px]'
+              }`}
+            >
               <div className="flex items-center justify-between p-4 border-b border-border">
                 <div className="flex items-center gap-3">
                   <div className="relative">
@@ -472,11 +475,9 @@ export function ChatBot() {
                   {messages.map(message => (
                     <motion.div
                       key={message.id}
-                      layout
-                      initial={{ opacity: 0, y: 10 }}
+                      initial={{ opacity: 0, y: 8 }}
                       animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -10 }}
-                      transition={{ duration: 0.3 }}
+                      transition={{ duration: 0.18 }}
                       className={`flex items-end gap-2 ${
                         message.sender === 'user' ? 'justify-end' : 'justify-start'
                       }`}
