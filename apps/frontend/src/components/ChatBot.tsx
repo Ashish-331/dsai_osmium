@@ -1,4 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { RotateCcw, Maximize2, Minimize2 } from 'lucide-react';
 import { Icons } from './Icons';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
@@ -107,6 +109,10 @@ const quickReplies: QuickReply[] = [
   }
 ];
 
+const CHATBOT_API_URL = (
+  import.meta.env.VITE_CHATBOT_URL || 'http://localhost:8000'
+).replace(/\/$/, '');
+
 const botResponses: { [key: string]: string } = {
   greeting:
     "Hi there! I'm the DSAI Assistant. I can help you learn about our club, events, projects, and how to get involved. What would you like to know?",
@@ -123,72 +129,266 @@ const botResponses: { [key: string]: string } = {
 };
 
 
+function getBotResponse(userInput: string): string {
+  const input = userInput.toLowerCase();
+  if (input.includes('hello') || input.includes('hi')) return botResponses.greeting;
+  if (input.includes('bye') || input.includes('thanks')) return botResponses.goodbye;
+  if (input.includes('project') || input.includes('innovation')) return botResponses.projects;
+  if (input.includes('event') || input.includes('workshop')) return botResponses.events;
+  if (input.includes('contact') || input.includes('email')) return botResponses.contact;
+  return botResponses.default;
+}
+
+/**
+ * Renders inline markdown (**bold**, `code`, and [label](url or /route)) safely as React nodes.
+ */
+function renderInline(text: string, onNavigate: (path: string) => void) {
+  const tokenRegex = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\((?:https?:\/\/|\/)[^)]+\))/g;
+  const parts = text.split(tokenRegex);
+
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**')) {
+      return (
+        <strong key={idx} className="font-semibold">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith('`') && part.endsWith('`')) {
+      return (
+        <code
+          key={idx}
+          className="px-1 py-0.5 rounded bg-background/60 text-xs font-mono"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    const linkMatch = part.match(/^\[([^\]]+)\]\(((?:https?:\/\/|\/)[^)]+)\)$/);
+    if (linkMatch) {
+      const [, label, url] = linkMatch;
+      if (url.startsWith('/')) {
+        return (
+          <button
+            key={idx}
+            type="button"
+            onClick={() => onNavigate(url)}
+            className="underline underline-offset-2 text-accent hover:opacity-80"
+          >
+            {label}
+          </button>
+        );
+      }
+      return (
+        <a
+          key={idx}
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline underline-offset-2 hover:opacity-80"
+        >
+          {label}
+        </a>
+      );
+    }
+    return part;
+  });
+}
+
+/**
+ * Safely renders markdown blocks (headings, bullets, paragraphs) and inline formatting.
+ */
+function renderFormattedText(text: string, onNavigate: (path: string) => void) {
+  return text.split('\n').map((line, i) => {
+    if (!line.trim()) {
+      return <div key={i} className="h-1.5" />;
+    }
+    if (/^#{1,3}\s+/.test(line)) {
+      return (
+        <div key={i} className="font-semibold mt-2 mb-0.5">
+          {renderInline(line.replace(/^#{1,3}\s+/, ''), onNavigate)}
+        </div>
+      );
+    }
+    if (/^[-*]\s+/.test(line)) {
+      return (
+        <div key={i} className="flex gap-1.5 pl-1">
+          <span>•</span>
+          <span>{renderInline(line.replace(/^[-*]\s+/, ''), onNavigate)}</span>
+        </div>
+      );
+    }
+    return <div key={i}>{renderInline(line, onNavigate)}</div>;
+  });
+}
+
 export function ChatBot() {
+  const navigate = useNavigate();
   const [isOpen, setIsOpen] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputValue, setInputValue] = useState('');
   const [isTyping, setIsTyping] = useState(false);
+  const [activeTool, setActiveTool] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (isOpen && messages.length === 0) {
-      setIsTyping(true);
-      setTimeout(() => {
-        addMessage(botResponses.greeting, 'bot');
-        setIsTyping(false);
-      }, 1000);
+      setMessages([
+        {
+          id: 'greeting',
+          content: botResponses.greeting,
+          sender: 'bot'
+        }
+      ]);
+    }
+    if (isOpen) {
+      setTimeout(() => inputRef.current?.focus(), 150);
     }
   }, [isOpen]);
+
+  const handleClearChat = () => {
+    if (isTyping) return;
+    setMessages([
+      {
+        id: 'greeting',
+        content: botResponses.greeting,
+        sender: 'bot'
+      }
+    ]);
+  };
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isTyping]);
 
-  const addMessage = (content: string, sender: 'user' | 'bot') => {
-    const message: Message = { id: Date.now().toString(), content, sender };
-    setMessages(prev => [...prev, message]);
-  };
+  const sendToChatbot = async (userMessage: string, offlineFallback?: string) => {
+    const history = messages
+      .filter(m => m.id !== 'greeting')
+      .map(m => ({
+        role: m.sender === 'user' ? ('user' as const) : ('assistant' as const),
+        content: m.content
+      }));
 
-  const getBotResponse = (userInput: string): string => {
-    const input = userInput.toLowerCase();
-    if (input.includes('hello') || input.includes('hi')) return botResponses.greeting;
-    if (input.includes('bye') || input.includes('thanks')) return botResponses.goodbye;
-    if (input.includes('project') || input.includes('innovation')) return botResponses.projects;
-    if (input.includes('event') || input.includes('workshop')) return botResponses.events;
-    if (input.includes('contact') || input.includes('email')) return botResponses.contact;
-    return botResponses.default;
+    const userMsg: Message = {
+      id: `${Date.now()}-user`,
+      content: userMessage,
+      sender: 'user'
+    };
+    const botMsgId = `${Date.now()}-bot`;
+
+    setMessages(prev => [...prev, userMsg]);
+    setIsTyping(true);
+    setActiveTool(null);
+
+    try {
+      const response = await fetch(`${CHATBOT_API_URL}/api/chat/stream`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: userMessage,
+          history,
+          stream: true
+        })
+      });
+
+      if (!response.ok || !response.body) {
+        throw new Error(`Chatbot API error: ${response.status}`);
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let accumulated = '';
+      let botMessageAdded = false;
+
+      const appendBotChunk = (chunkText: string) => {
+        accumulated += chunkText;
+        if (!botMessageAdded) {
+          botMessageAdded = true;
+          setIsTyping(false);
+          setMessages(prev => [
+            ...prev,
+            { id: botMsgId, content: accumulated, sender: 'bot' }
+          ]);
+        } else {
+          setMessages(prev =>
+            prev.map(m => (m.id === botMsgId ? { ...m, content: accumulated } : m))
+          );
+        }
+      };
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const events = buffer.split('\n\n');
+        buffer = events.pop() || '';
+
+        for (const rawEvent of events) {
+          const lines = rawEvent.split('\n');
+          let eventType = 'message';
+          let dataStr = '';
+
+          for (const line of lines) {
+            if (line.startsWith('event:')) {
+              eventType = line.slice(6).trim();
+            } else if (line.startsWith('data:')) {
+              dataStr += line.slice(5).trim();
+            }
+          }
+
+          if (!dataStr || dataStr === '[DONE]') continue;
+
+          try {
+            const parsed = JSON.parse(dataStr);
+            if (eventType === 'tool_start' && parsed.tool) {
+              setActiveTool(parsed.tool);
+            } else if (eventType === 'tool_done') {
+              setActiveTool(null);
+            } else if (eventType === 'message' && parsed.text) {
+              appendBotChunk(parsed.text);
+            }
+          } catch {
+            // Ignore malformed SSE chunks
+          }
+        }
+      }
+
+      if (!botMessageAdded) {
+        setMessages(prev => [
+          ...prev,
+          {
+            id: botMsgId,
+            content: offlineFallback || getBotResponse(userMessage),
+            sender: 'bot'
+          }
+        ]);
+      }
+    } catch {
+      const fallback = offlineFallback || getBotResponse(userMessage);
+      setMessages(prev => [
+        ...prev,
+        { id: botMsgId, content: fallback, sender: 'bot' }
+      ]);
+    } finally {
+      setIsTyping(false);
+      setActiveTool(null);
+    }
   };
 
   const handleSendMessage = async () => {
     const userMessage = inputValue.trim();
-    if (!userMessage) return;
-
-    addMessage(userMessage, 'user');
+    if (!userMessage || isTyping) return;
     setInputValue('');
-    setIsTyping(true);
-
-    setTimeout(() => {
-      const response = getBotResponse(userMessage);
-      addMessage(response, 'bot');
-      setIsTyping(false);
-    }, 1200);
+    await sendToChatbot(userMessage);
   };
 
-  const handleQuickReply = (reply: QuickReply) => {
-    addMessage(reply.text, 'user');
-    setIsTyping(true);
-
-    setTimeout(() => {
-      addMessage(reply.response, 'bot');
-      setIsTyping(false);
-    }, 1200);
-  };
-
-  const handleKeyPress = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      handleSendMessage();
-    }
+  const handleQuickReply = async (reply: QuickReply) => {
+    if (isTyping) return;
+    await sendToChatbot(reply.text, reply.response);
   };
 
   return (
@@ -215,7 +415,9 @@ export function ChatBot() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 20, scale: 0.95 }}
             transition={{ duration: 0.3, ease: 'easeInOut' }}
-            className="fixed bottom-24 right-4 sm:right-6 z-50 w-[calc(100vw-2rem)] max-w-sm transition-all duration-300 ease-in-out"
+            className={`fixed bottom-24 right-4 sm:right-6 z-50 w-[calc(100vw-2rem)] transition-all duration-300 ease-in-out ${
+              isExpanded ? 'max-w-lg' : 'max-w-sm'
+            }`}
           >
             <Card className="h-[70vh] max-h-[600px] flex flex-col bg-card/80 backdrop-blur-xl border border-border shadow-2xl rounded-2xl">
               <div className="flex items-center justify-between p-4 border-b border-border">
@@ -226,17 +428,43 @@ export function ChatBot() {
                   </div>
                   <div>
                     <h3 className="font-semibold text-card-foreground">DSAI Assistant</h3>
-                    <p className="text-xs text-muted-foreground">Online</p>
+                    <p className="text-xs text-muted-foreground">Osmium AI • Online</p>
                   </div>
                 </div>
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  onClick={() => setIsOpen(false)}
-                  className="h-8 w-8 rounded-full"
-                >
-                  <Icons.X className="h-4 w-4" />
-                </Button>
+                <div className="flex items-center gap-1">
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    onClick={handleClearChat}
+                    disabled={isTyping || messages.length <= 1}
+                    title="New chat"
+                    className="h-8 w-8 rounded-full"
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    onClick={() => setIsExpanded(prev => !prev)}
+                    title={isExpanded ? 'Compact view' : 'Expand view'}
+                    className="h-8 w-8 rounded-full hidden sm:inline-flex"
+                  >
+                    {isExpanded ? (
+                      <Minimize2 className="h-4 w-4" />
+                    ) : (
+                      <Maximize2 className="h-4 w-4" />
+                    )}
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    onClick={() => setIsOpen(false)}
+                    title="Close"
+                    className="h-8 w-8 rounded-full"
+                  >
+                    <Icons.X className="h-4 w-4" />
+                  </Button>
+                </div>
               </div>
 
               <div className="flex-1 p-4 space-y-4 overflow-y-auto">
@@ -254,13 +482,18 @@ export function ChatBot() {
                       }`}
                     >
                       <div
-                        className={`max-w-[80%] rounded-2xl px-4 py-2 text-sm ${
+                        className={`max-w-[85%] rounded-2xl px-4 py-2 text-sm break-words ${
                           message.sender === 'user'
-                            ? 'bg-primary text-primary-foreground rounded-br-none'
+                            ? 'bg-primary text-primary-foreground rounded-br-none whitespace-pre-wrap'
                             : 'bg-muted rounded-bl-none'
                         }`}
                       >
-                        {message.content}
+                        {message.sender === 'bot'
+                          ? renderFormattedText(message.content, path => {
+                              navigate(path);
+                              setIsOpen(false);
+                            })
+                          : message.content}
                       </div>
                     </motion.div>
                   ))}
@@ -272,7 +505,7 @@ export function ChatBot() {
                     animate={{ opacity: 1 }}
                     className="flex justify-start"
                   >
-                    <div className="bg-muted rounded-2xl rounded-bl-none px-4 py-2 flex items-center gap-1.5">
+                    <div className="bg-muted rounded-2xl rounded-bl-none px-4 py-2 flex items-center gap-2">
                       <span className="w-2 h-2 bg-muted-foreground rounded-full animate-bounce" />
                       <span
                         className="w-2 h-2 bg-muted-foreground rounded-full animate-bounce"
@@ -282,25 +515,33 @@ export function ChatBot() {
                         className="w-2 h-2 bg-muted-foreground rounded-full animate-bounce"
                         style={{ animationDelay: '0.2s' }}
                       />
+                      {activeTool && (
+                        <span className="text-xs text-muted-foreground ml-1">
+                          Checking {activeTool.replace(/_/g, ' ')}...
+                        </span>
+                      )}
                     </div>
                   </motion.div>
                 )}
 
-                {!isTyping && (
-                  <div className="pt-4 space-y-2">
-                    <p className="text-xs text-muted-foreground text-center">
-                      Or ask one of these:
+                {!isTyping && messages.length <= 1 && (
+                  <div className="pt-2 space-y-2">
+                    <p className="text-xs text-muted-foreground">
+                      Try asking:
                     </p>
-                    {quickReplies.map(reply => (
-                      <Button
-                        key={reply.id}
-                        variant="outline"
-                        className="w-full justify-start h-auto text-left"
-                        onClick={() => handleQuickReply(reply)}
-                      >
-                        {reply.text}
-                      </Button>
-                    ))}
+                    <div className="flex flex-wrap gap-1.5">
+                      {quickReplies.slice(0, 5).map(reply => (
+                        <Button
+                          key={reply.id}
+                          variant="outline"
+                          size="sm"
+                          className="h-auto py-1.5 px-3 rounded-full text-xs text-left"
+                          onClick={() => handleQuickReply(reply)}
+                        >
+                          {reply.text}
+                        </Button>
+                      ))}
+                    </div>
                   </div>
                 )}
 
@@ -316,16 +557,16 @@ export function ChatBot() {
                   className="flex gap-2"
                 >
                   <Input
+                    ref={inputRef}
                     value={inputValue}
                     onChange={e => setInputValue(e.target.value)}
-                    onKeyPress={handleKeyPress}
                     placeholder="Ask a question..."
                     className="flex-1 text-sm bg-muted border-border"
                     disabled={isTyping}
                   />
                   <Button
+                    type="submit"
                     size="icon"
-                    onClick={handleSendMessage}
                     disabled={!inputValue.trim() || isTyping}
                   >
                     <Icons.Send className="h-4 w-4" />

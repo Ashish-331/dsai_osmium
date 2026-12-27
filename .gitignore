@@ -31,3 +31,10 @@ apps/*/.env
 *.njsproj
 *.sln
 *.sw?
+
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
